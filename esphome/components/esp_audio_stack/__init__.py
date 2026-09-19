@@ -75,6 +75,7 @@ CONF_TASK_PRIORITY = "task_priority"
 CONF_TASK_CORE = "task_core"
 CONF_TASK_STACK_SIZE = "task_stack_size"
 CONF_DMA_DESC_NUM = "dma_desc_num"
+CONF_IDLE_DMA_ALLOC = "idle_dma_alloc"
 CONF_DMA_FRAME_NUM = "dma_frame_num"
 CONF_TX_CHANNEL = "tx_channel"
 CONF_SPEAKER_CHANNELS = "speaker_channels"
@@ -486,6 +487,13 @@ CONFIG_SCHEMA = cv.All(
             # Official IDF i2s_chan_config_t DMA knobs. If dma_frame_num is omitted,
             # the component keeps the historical ~10 ms/descriptor auto sizing.
             cv.Optional(CONF_DMA_DESC_NUM, default=6): cv.int_range(min=2, max=16),
+            # Default false: delete the I2S channels (and their DMA) when the
+            # last mic/speaker consumer leaves. Set true on no-codec voice
+            # satellites that stop the VA mic and restart microWakeWord in the
+            # same second; re-allocating the DMA then often fails with
+            # ESP_ERR_NO_MEM. Keeps the DMA (and its internal RAM) resident
+            # while idle.
+            cv.Optional(CONF_IDLE_DMA_ALLOC, default=False): cv.boolean,
             cv.Optional(CONF_DMA_FRAME_NUM): cv.int_range(min=64, max=4092),
             # Use PSRAM for non-DMA audio buffers (saves ~15KB internal RAM).
             # Requires PSRAM. DMA buffers (I2S RX/TX) always use internal RAM.
@@ -885,6 +893,7 @@ async def to_code(config):
             (CONF_TASK_CORE, var.set_task_core),
             (CONF_TASK_STACK_SIZE, var.set_task_stack_size),
             (CONF_DMA_DESC_NUM, var.set_dma_desc_num),
+            (CONF_IDLE_DMA_ALLOC, var.set_idle_dma_alloc),
             (CONF_BUFFERS_IN_PSRAM, var.set_buffers_in_psram),
             (CONF_AUDIO_TASK_STACK_IN_PSRAM, var.set_audio_task_stack_in_psram),
         ),

@@ -268,3 +268,27 @@ def test_std_stereo_dual_mic_does_not_require_tdm() -> None:
     assert not _dual_mic_slots_ok(2, False, -1, False, 1)
     assert _dual_mic_slots_ok(2, True, 2, False, -1)
     assert not _dual_mic_slots_ok(2, True, -1, False, -1)
+
+
+def test_idle_dma_alloc_keeps_i2s_across_idle_stop() -> None:
+    """Voice satellites restart MWW immediately; re-allocating I2S DMA then fails."""
+    cpp = read("esp_audio_stack.cpp")
+    header = read("esp_audio_stack.h")
+    init = (AUDIO_STACK / "__init__.py").read_text(encoding="utf-8")
+    stop = cpp[cpp.index("void ESPAudioStack::stop()") : cpp.index("bool ESPAudioStack::register_mic_consumer")]
+    start = cpp[cpp.index("void ESPAudioStack::start()") : cpp.index("void ESPAudioStack::stop()")]
+
+    assert "void set_idle_dma_alloc" in header
+    assert "bool idle_dma_alloc_{false}" in header
+    assert 'CONF_IDLE_DMA_ALLOC = "idle_dma_alloc"' in init
+    assert "cv.Optional(CONF_IDLE_DMA_ALLOC, default=False): cv.boolean" in init
+    # stop() must only queue the deferred delete when the opt-out is off.
+    assert "if (this->idle_dma_alloc_)" in stop
+    assert stop.index("if (this->idle_dma_alloc_)") < stop.index("teardown_pending_.store(true")
+    assert "Stopping audio stack (keeping I2S allocated)" in stop
+    # start() must re-arm TX completion tracking when resuming kept channels,
+    # otherwise speaker output callbacks never fire again.
+    assert "prime_tx_completion_records_(false)" in start
+    assert start.index("prime_tx_completion_records_(false)") < start.index(
+        "tx_completion_tracking_active_.store(true"
+    )

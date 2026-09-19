@@ -560,7 +560,8 @@ void ESPAudioStack::dump_config() {
   ESP_LOGCONFIG(TAG, "  AEC: %s", this->processor_ != nullptr ? "enabled" : "disabled");
   ESP_LOGCONFIG(TAG, "  Task: priority=%u, core=%d, stack=%u", this->task_priority_, this->task_core_,
                 (unsigned) this->task_stack_size_);
-  ESP_LOGCONFIG(TAG, "  I2S Lifecycle: esp_driver_i2s create on start, delete on idle stop");
+  ESP_LOGCONFIG(TAG, "  I2S Lifecycle: esp_driver_i2s create on start, %s",
+                this->idle_dma_alloc_ ? "keep allocated on idle stop" : "delete on idle stop");
 #ifdef USE_ESP_AUDIO_STACK_HARDWARE_CODEC
   ESP_LOGCONFIG(TAG, "  Codec Backend: esp_codec_dev direct read/write (input=%s, output=%s)",
                 this->codec_backend_.input_codec_name(), this->codec_backend_.output_codec_name());
@@ -1480,6 +1481,22 @@ void ESPAudioStack::start() {
     return;
   }
 
+  // Resuming channels that survived an idle stop (idle_dma_alloc) skips the
+  // enable path above, which is what arms TX completion tracking. Re-arm it
+  // here: stop() disarmed it, and without this the speaker output callbacks
+  // would never fire again (playback hangs) while the ISR keeps enqueuing
+  // completion events. Reset first so stale records/events left over from the
+  // previous session cannot skew the event/record pairing of the new one.
+  if (this->idle_dma_alloc_ && this->tx_handle_ != nullptr &&
+      !this->tx_completion_tracking_active_.load(std::memory_order_acquire)) {
+    this->reset_tx_completion_tracking_();
+    if (!this->prime_tx_completion_records_(false)) {
+      this->deinit_i2s_();
+      return;
+    }
+    this->tx_completion_tracking_active_.store(true, std::memory_order_release);
+  }
+
   this->has_i2s_error_.store(false, std::memory_order_relaxed);
   // start_speaker()/stop_speaker() own speaker_running_. A mic-only start
   // still writes silence to TX to keep the full-duplex bus clocked, but it must not
@@ -1535,10 +1552,19 @@ void ESPAudioStack::stop() {
   this->audio_stack_running_.store(false, std::memory_order_relaxed);
   this->idle_callback_.call();
 
-  // Defer I2S deletion to loop(): polling audio_task_idle_ here would block
-  // the main task for up to 600 ms (often >60 ms), starving network/UI/LVGL.
-  // loop() picks this up on the next tick once the audio task has parked.
-  this->teardown_pending_.store(true, std::memory_order_relaxed);
+  if (this->idle_dma_alloc_) {
+    // Keep the I2S channels (and their DMA) allocated across the idle gap.
+    // Boards that stop the VA mic and restart microWakeWord in the same second
+    // cannot afford a second DMA allocation: the re-create often fails with
+    // ESP_ERR_NO_MEM. The audio task still parks; start() resumes the
+    // already-enabled channels without re-initializing them.
+    ESP_LOGI(TAG, "Stopping audio stack (keeping I2S allocated)");
+  } else {
+    // Defer I2S deletion to loop(): polling audio_task_idle_ here would block
+    // the main task for up to 600 ms (often >60 ms), starving network/UI/LVGL.
+    // loop() picks this up on the next tick once the audio task has parked.
+    this->teardown_pending_.store(true, std::memory_order_relaxed);
+  }
 }
 
 bool ESPAudioStack::register_mic_consumer(void *token) {
