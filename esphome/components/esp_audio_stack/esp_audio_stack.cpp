@@ -255,6 +255,9 @@ const char *ESPAudioStack::i2s_hardware_state_to_string(I2SHardwareState state) 
 
 void ESPAudioStack::set_i2s_hardware_state_(I2SHardwareState state) {
   const auto next_raw = static_cast<uint8_t>(state);
+  if (state == I2SHardwareState::ERROR) {
+    this->last_i2s_error_ms_ = millis();
+  }
   const auto prev_raw = this->i2s_hardware_state_.exchange(next_raw, std::memory_order_relaxed);
   if (prev_raw != next_raw) {
     ESP_LOGD(TAG, "I2S hardware state: %s", i2s_hardware_state_to_string(state));
@@ -1065,8 +1068,15 @@ bool ESPAudioStack::enable_i2s_channels_() {
     return true;
   }
   if (state == I2SHardwareState::ERROR) {
-    ESP_LOGE(TAG, "Cannot enable I2S from error state");
-    return false;
+    // Every path into ERROR has already released its channels, and the usual
+    // cause (ESP_ERR_NO_MEM while TLS or decoder buffers hold internal RAM) is
+    // transient. Retry instead of latching until reboot, but rate-limit it:
+    // the mixer re-requests a start on every loop.
+    if (millis() - this->last_i2s_error_ms_ < I2S_ERROR_RETRY_INTERVAL_MS) {
+      return false;
+    }
+    ESP_LOGW(TAG, "Retrying I2S after an earlier failure");
+    this->deinit_i2s_();
   }
   if (!this->prepare_i2s_channels_()) {
     return false;

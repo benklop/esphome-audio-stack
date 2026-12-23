@@ -292,3 +292,14 @@ def test_idle_dma_alloc_keeps_i2s_across_idle_stop() -> None:
     assert start.index("prime_tx_completion_records_(false)") < start.index(
         "tx_completion_tracking_active_.store(true"
     )
+
+
+def test_i2s_error_state_is_retried_not_latched() -> None:
+    """A transient ESP_ERR_NO_MEM must not disable audio until reboot."""
+    cpp = read("esp_audio_stack.cpp")
+    enable = cpp[
+        cpp.index("bool ESPAudioStack::enable_i2s_channels_()") : cpp.index("bool ESPAudioStack::init_audio_stack_()")
+    ]
+    assert "Cannot enable I2S from error state" not in enable
+    assert enable.index("I2S_ERROR_RETRY_INTERVAL_MS") < enable.index("this->deinit_i2s_();")
+    assert enable.index("this->deinit_i2s_();") < enable.index("this->prepare_i2s_channels_()")

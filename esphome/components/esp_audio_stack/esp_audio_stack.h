@@ -729,6 +729,9 @@ class ESPAudioStack final : public Component {
   std::atomic<bool> speaker_running_{false};
   std::atomic<bool> speaker_paused_{false};
   std::atomic<uint8_t> runtime_state_{static_cast<uint8_t>(AudioStackRuntimeState::IDLE)};
+  // Main-loop only: when the last I2S bring-up failed, for the retry back-off.
+  static constexpr uint32_t I2S_ERROR_RETRY_INTERVAL_MS = 500;
+  uint32_t last_i2s_error_ms_{0};
   std::atomic<uint8_t> i2s_hardware_state_{static_cast<uint8_t>(I2SHardwareState::UNPREPARED)};
   LazyCallbackManager<void()> start_callback_;
   LazyCallbackManager<void()> idle_callback_;
