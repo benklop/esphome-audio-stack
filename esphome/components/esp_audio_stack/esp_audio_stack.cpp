@@ -1068,10 +1068,10 @@ bool ESPAudioStack::enable_i2s_channels_() {
     return true;
   }
   if (state == I2SHardwareState::ERROR) {
-    // Every path into ERROR has already released its channels, and the usual
-    // cause (ESP_ERR_NO_MEM while TLS or decoder buffers hold internal RAM) is
-    // transient. Retry instead of latching until reboot, but rate-limit it:
-    // the mixer re-requests a start on every loop.
+    // The usual cause (ESP_ERR_NO_MEM while TLS or decoder buffers hold
+    // internal RAM) is transient. Release whatever is left and retry instead
+    // of latching until reboot, but rate-limit it: the mixer re-requests a
+    // start on every loop.
     if (millis() - this->last_i2s_error_ms_ < I2S_ERROR_RETRY_INTERVAL_MS) {
       return false;
     }
@@ -1487,6 +1487,11 @@ void ESPAudioStack::start() {
   // channel creation and codec open while stop() tears the bus back down.
   this->request_audio_preallocation_();
   if (!this->enable_i2s_channels_()) {
+    // Some bring-up failures only deinit; mark them all so the retry back-off applies.
+    if (static_cast<I2SHardwareState>(this->i2s_hardware_state_.load(std::memory_order_relaxed)) !=
+        I2SHardwareState::ERROR) {
+      this->set_i2s_hardware_state_(I2SHardwareState::ERROR);
+    }
     ESP_LOGE(TAG, "Failed to start I2S");
     return;
   }
