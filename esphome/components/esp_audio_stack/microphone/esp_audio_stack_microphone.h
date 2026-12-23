@@ -36,6 +36,10 @@ class ESPAudioStackMicrophone final : public microphone::Microphone, public Comp
   std::atomic<uint32_t> active_listeners_{0};
   bool release_listener_();
   bool i2s_error_latched_{false};
+  // Longer than the parent's own back-off, so each retry is a real attempt.
+  static constexpr uint32_t START_RETRY_INTERVAL_MS = 1000;
+  uint32_t last_start_attempt_ms_{0};
+  bool start_retry_pending_{false};
 };
 
 }  // namespace esphome::esp_audio_stack

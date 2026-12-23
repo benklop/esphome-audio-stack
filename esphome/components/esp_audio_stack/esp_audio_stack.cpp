@@ -1507,6 +1507,7 @@ void ESPAudioStack::start() {
     this->reset_tx_completion_tracking_();
     if (!this->prime_tx_completion_records_(false)) {
       this->deinit_i2s_();
+      this->set_i2s_hardware_state_(I2SHardwareState::ERROR);
       return;
     }
     this->tx_completion_tracking_active_.store(true, std::memory_order_release);

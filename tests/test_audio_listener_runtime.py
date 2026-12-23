@@ -32,15 +32,16 @@ template<class... T>void log(T...){}
 #define LOG_STR(x) x
 constexpr const char *TAG="audio";
 constexpr uint32_t MAX_LISTENERS=16;
-uint32_t millis(){return 100;}
+uint32_t now_ms=100;
+uint32_t millis(){return now_ms;}
 namespace microphone {enum {STATE_STOPPED,STATE_STARTING,STATE_RUNNING,STATE_STOPPING};}
 namespace speaker {enum {STATE_STOPPED,STATE_STARTING,STATE_RUNNING,STATE_STOPPING};}
 struct Parent {
- bool ready=false;unsigned starts=0,stops=0;
+ bool ready=false,fail=false;unsigned starts=0,stops=0;
  bool has_i2s_error(){return false;}
  bool register_mic_consumer(void*){assert(ready);++starts;return true;}
  void unregister_mic_consumer(void*){++stops;}
- bool is_running(){return ready;}
+ bool is_running(){return ready && !fail;}
  void start_speaker(){assert(ready);++starts;}
  void stop_speaker(){++stops;}
 };
@@ -54,6 +55,8 @@ struct Base {
 };
 struct ESPAudioStackMicrophone:Base {
  std::atomic<uint32_t> active_listeners_{0};
+ static constexpr uint32_t START_RETRY_INTERVAL_MS=1000;
+ uint32_t last_start_attempt_ms_=0;bool start_retry_pending_=false;
  void start();bool release_listener_();void stop();void loop();
 };
 struct ESPAudioStackSpeaker:Base {
@@ -81,6 +84,19 @@ int main(){
  std::vector<std::thread> threads;
  for(unsigned i=0;i<8;++i)threads.emplace_back([&]{for(unsigned j=0;j<10000;++j){mic.start();mic.stop();}});
  for(auto &thread:threads)thread.join();assert(mic.active_listeners_==0);
+ // A failed stack start keeps the request, backs off, then recovers.
+ ESPAudioStackMicrophone retry;retry.backing.ready=true;retry.backing.fail=true;
+ retry.start();retry.loop();
+ assert(retry.backing.starts==1 && retry.active_listeners_==1 && retry.state_==microphone::STATE_STARTING);
+ for(unsigned i=0;i<50;++i)retry.loop();assert(retry.backing.starts==1);
+ now_ms+=1000;retry.loop();assert(retry.backing.starts==2);
+ retry.backing.fail=false;now_ms+=1000;retry.loop();
+ assert(retry.backing.starts==3 && retry.state_==microphone::STATE_RUNNING && retry.active_listeners_==1);
+ retry.stop();retry.loop();assert(retry.state_==microphone::STATE_STOPPED);
+ // Stopping while waiting to retry cancels it, and the next start is immediate.
+ retry.backing.fail=true;retry.start();retry.loop();retry.stop();retry.loop();
+ assert(retry.state_==microphone::STATE_STOPPED && retry.active_listeners_==0);
+ retry.backing.fail=false;retry.start();retry.loop();assert(retry.state_==microphone::STATE_RUNNING);
  ESPAudioStackSpeaker spk;
  spk.start();spk.start();assert(spk.listener_registered_ && spk.backing.starts==0);
  spk.backing.ready=true;spk.loop();assert(spk.backing.starts==1);

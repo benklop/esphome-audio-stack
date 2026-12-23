@@ -137,8 +137,14 @@ void ESPAudioStackMicrophone::loop() {
       }
       if (this->active_listeners_.load(std::memory_order_acquire) == 0) {
         this->state_ = microphone::STATE_STOPPED;
+        this->start_retry_pending_ = false;
         break;
       }
+      if (this->start_retry_pending_ && millis() - this->last_start_attempt_ms_ < START_RETRY_INTERVAL_MS) {
+        break;
+      }
+      this->last_start_attempt_ms_ = millis();
+      this->start_retry_pending_ = false;
       ESP_LOGI(TAG, "Microphone started");
       if (!this->parent_->register_mic_consumer(this)) {
         ESP_LOGW(TAG, "Parent audio stack refused mic consumer registration");
@@ -147,10 +153,11 @@ void ESPAudioStackMicrophone::loop() {
         break;
       }
       if (!this->parent_->is_running()) {
-        ESP_LOGW(TAG, "Parent audio stack failed to start; aborting microphone start");
+        // Consumers never learn about a failed start and do not ask again, so
+        // keep their requests and retry until the stack comes up or they stop.
+        ESP_LOGW(TAG, "Parent audio stack failed to start; will retry");
         this->parent_->unregister_mic_consumer(this);
-        this->release_listener_();
-        this->state_ = microphone::STATE_STOPPED;
+        this->start_retry_pending_ = true;
         break;
       }
       this->state_ = microphone::STATE_RUNNING;
