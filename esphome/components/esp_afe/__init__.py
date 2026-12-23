@@ -301,9 +301,10 @@ async def to_code(config):
         ref="43b1e18f2a9234393a65d4b7eba2f132b95a5a24",
         path="elements/gmf_ai_audio",
     )
-    # Exact pins: the last versions this pipeline was run with on hardware.
-    # esp-sr 2.6 and gmf_core 1.1+ are untested here.
-    add_idf_component(name="espressif/esp-sr", ref="==2.5.4")
+    # esp-sr 2.5.4 links nsnet3 with 117 KB of static internal RAM even when
+    # it is unused, leaving too little for I2S DMA (fixed in 2.5.5; 2.6.2 costs
+    # about 10 KB more than 2.5.3). gmf_core 1.1+ is untested here.
+    add_idf_component(name="espressif/esp-sr", ref="==2.5.3")
     add_idf_component(name="espressif/gmf_core", ref="==1.0.2")
 
 
