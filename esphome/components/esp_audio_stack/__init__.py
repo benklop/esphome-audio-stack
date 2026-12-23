@@ -113,7 +113,10 @@ RATE_CVT_PERF_TYPES = ("speed", "memory")
 
 # Keep realtime audio builds reproducible. These component-manager versions
 # are validated with the maintained ESP32-S3 and ESP32-P4 builds.
-ESP_AUDIO_EFFECTS_REF = "^1.4.2"
+# 1.4.6 rejects the exact-ratio output buffer RateCvtHandle passes ("output
+# decimate sample buffer is too small"), which ends every audio session on its
+# first frame. Size it with esp_ae_rate_cvt_get_max_out_sample_num() to unpin.
+ESP_AUDIO_EFFECTS_REF = "==1.4.2"
 ESP_CODEC_DEV_REF = "^1.6.2"
 
 I2S_OPTIONAL_MCLK = cv.Any(

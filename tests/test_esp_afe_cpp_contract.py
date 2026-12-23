@@ -141,7 +141,7 @@ def test_esp_afe_uses_current_espressif_afe_dependencies() -> None:
     init = read("__init__.py")
     aec_init = read_aec("__init__.py")
 
-    assert 'add_idf_component(name="espressif/esp-sr", ref="^2.5.3")' in init
+    assert 'add_idf_component(name="espressif/esp-sr", ref="==2.5.4")' in init
     assert 'name="espressif/gmf_ai_audio"' in init
     assert 'repo="https://github.com/n-IA-hane/esp-gmf.git"' in init
     assert 'ref="43b1e18f2a9234393a65d4b7eba2f132b95a5a24"' in init
