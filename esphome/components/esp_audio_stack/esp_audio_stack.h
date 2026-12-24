@@ -737,6 +737,7 @@ class ESPAudioStack final : public Component {
     size_t speaker_got{0};  // bytes actually read from speaker ring buffer
     bool speaker_primed{false};       // Enough was queued to start; cleared by a short read
     uint8_t speaker_hold_frames{0};   // Frames spent waiting for that
+    uint32_t speaker_generation{0};   // Playback the two fields above belong to
     bool mic_running{false};
 #ifdef USE_ESP_AUDIO_STACK_RING_REF
     // Audio-task-owned edge state. Ring reference data is meaningful only

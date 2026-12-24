@@ -262,7 +262,7 @@ struct AudioTaskCtx {
  int32_t hot_output_volume_q31=INT32_MAX;
  bool speaker_running=true,speaker_paused=false,speaker_underrun=false,processor_enabled=true;
  bool mic_running=true,use_tdm_bus=false;uint8_t num_ch=1,i2s_bps=2;
- bool speaker_primed=false;uint8_t speaker_hold_frames=0;
+ bool speaker_primed=false;uint8_t speaker_hold_frames=0;uint32_t speaker_generation=0;
 };
 struct Ring {
  std::vector<int16_t> pending;
@@ -336,6 +336,14 @@ struct ESPAudioStack {
  s.write_ok=true;s.format_ok=false;s.ring.pending.assign(c.bus_frame_size,2000);s.process_tx_path_(c);
  assert(s.tx_owner_pending_==0&&s.has_i2s_error_&&!s.audio_stack_running_);
  assert(!s.direct_aec_ref_valid_);s.fill_mono_aec_reference_(c);for(auto v:reference)assert(v==0);
+ // A sound that replaces another within one frame waits for its first frames again,
+ // whether the old one was playing or still waiting itself.
+ s.format_ok=true;s.speaker_buffer_size_=1<<20;
+ for(bool was_playing:{true,false}){
+  c.speaker_primed=was_playing;c.speaker_hold_frames=was_playing?0:3;s.ring.pending.assign(c.bus_frame_size/2,600);
+  ++s.tx_playback_generation_;s.process_tx_path_(c);
+  assert(c.speaker_got==0&&c.speaker_hold_frames==1&&s.tx_owner_pending_==0);
+ }
 }
 """
     if policy == "ring_buffer":

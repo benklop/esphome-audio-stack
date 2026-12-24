@@ -639,6 +639,7 @@ void ESPAudioStack::audio_session_() {
 #if defined(USE_ESP_AUDIO_STACK_TELEMETRY) && ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   uint32_t t_frame_count = 0;
   uint32_t t_spk_underruns = 0;
+  uint32_t t_spk_partial = 0;
   int64_t t_previous_frame_start_us = 0;
   uint64_t t_frame_interval_sum_us = 0;
   uint32_t t_frame_interval_max_us = 0;
@@ -746,10 +747,6 @@ void ESPAudioStack::audio_session_() {
     }
     t_previous_frame_start_us = frame_start_us;
 #endif
-    // A stop and start within one frame never reaches the clock-only path that
-    // ends the old sound, so the new one must collect its first frames again.
-    if (this->request_speaker_reset_.load(std::memory_order_acquire))
-      ctx.speaker_primed = false;
     // Service ring buffer operations requested by main thread
     this->service_speaker_reset_();
     this->apply_pending_hardware_volume_();
@@ -863,16 +860,18 @@ void ESPAudioStack::audio_session_() {
       // t_frame_count and t_spk_underruns declared before the loop (reset on
       // task restart)
       t_spk_underruns += ctx.speaker_underrun ? 1 : 0;
+      t_spk_partial += (ctx.speaker_underrun && ctx.speaker_got > 0) ? 1 : 0;
       t_frame_count++;
       if (t_frame_count >= this->telemetry_log_interval_frames_) {
         const uint32_t frame_interval_avg_us =
             t_frame_interval_samples == 0 ? 0
                                           : static_cast<uint32_t>(t_frame_interval_sum_us / t_frame_interval_samples);
         ESP_LOGD(TAG,
-                 "Perf[%u frames]: frame_us avg/max=%u/%u spk_underrun=%u "
+                 "Perf[%u frames]: frame_us avg/max=%u/%u spk_underrun=%u spk_partial=%u "
                  "heap_int=%u heap_ps=%u",
                  (unsigned) t_frame_count, (unsigned) frame_interval_avg_us, (unsigned) t_frame_interval_max_us,
-                 (unsigned) t_spk_underruns, (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned) t_spk_underruns, (unsigned) t_spk_partial,
+                 (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 #ifdef USE_AUDIO_PROCESSOR
         if (this->processor_ != nullptr) {
@@ -906,6 +905,7 @@ void ESPAudioStack::audio_session_() {
 #endif
         t_frame_count = 0;
         t_spk_underruns = 0;
+        t_spk_partial = 0;
         t_frame_interval_sum_us = 0;
         t_frame_interval_max_us = 0;
         t_frame_interval_samples = 0;
@@ -1890,6 +1890,13 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
     if (generation == this->tx_playback_generation_.load(std::memory_order_acquire))
       this->tx_owner_pending_.fetch_sub(1, std::memory_order_release);
   };
+  if (ctx.speaker_generation != generation) {
+    // A stop and start within one frame never reaches the clock-only path that
+    // ends the old sound, so the new one must collect its first frames again.
+    ctx.speaker_generation = generation;
+    ctx.speaker_primed = false;
+    ctx.speaker_hold_frames = 0;
+  }
   if (ctx.speaker_running && !ctx.speaker_paused) {
     this->tx_owner_pending_.fetch_add(1, std::memory_order_release);
     ctx.speaker_got = this->speaker_may_start_(ctx)

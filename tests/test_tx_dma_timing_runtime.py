@@ -26,6 +26,7 @@ def speaker_source():
     bool need_tx_audio=true, clock_only_tx=false, use_tdm_bus=true;
     bool speaker_primed=false;
     uint8_t speaker_hold_frames=0;
+    uint32_t speaker_generation=0;
     int32_t hot_output_volume_q31=INT32_MAX;
     size_t bus_frame_size=768, speaker_frame_bytes=1536, tdm_tx_frame_bytes=1536;
     size_t speaker_got=0, num_ch=1, i2s_bps=2;
