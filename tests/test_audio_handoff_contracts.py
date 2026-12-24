@@ -262,6 +262,7 @@ struct AudioTaskCtx {
  int32_t hot_output_volume_q31=INT32_MAX;
  bool speaker_running=true,speaker_paused=false,speaker_underrun=false,processor_enabled=true;
  bool mic_running=true,use_tdm_bus=false;uint8_t num_ch=1,i2s_bps=2;
+ bool speaker_primed=false;uint8_t speaker_hold_frames=0;
 };
 struct Ring {
  std::vector<int16_t> pending;
@@ -285,6 +286,8 @@ struct ESPAudioStack {
  void notify_speaker_writers_(){}
  Converter play_ref_rate_converter_;std::vector<int16_t> wire;bool write_ok=true,format_ok=true;
  void fail_audio_session_(const char*){has_i2s_error_=true;audio_stack_running_=false;}
+ size_t speaker_buffer_size_=0;  // no start-up hold; see test_speaker_start_runtime.py
+ bool speaker_may_start_(AudioTaskCtx&);
  void process_tx_path_(AudioTaskCtx&);void process_tx_clock_only_(AudioTaskCtx&);
  void fill_mono_aec_reference_(AudioTaskCtx&);
  bool format_tx_frame_(AudioTaskCtx &ctx,void **data,size_t *n){*data=ctx.spk_buffer;*n=ctx.speaker_frame_bytes;return format_ok;}
@@ -306,6 +309,7 @@ struct ESPAudioStack {
         )
         code += method(pipeline, signature) + "\n"
     for signature in (
+        "bool ESPAudioStack::speaker_may_start_(",
         "void ESPAudioStack::process_tx_path_(",
         "void ESPAudioStack::process_tx_clock_only_(",
         "void ESPAudioStack::fill_mono_aec_reference_(",

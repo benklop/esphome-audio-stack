@@ -735,6 +735,8 @@ class ESPAudioStack final : public Component {
     float current_speaker_dbfs{-120.0f};
 #endif
     size_t speaker_got{0};  // bytes actually read from speaker ring buffer
+    bool speaker_primed{false};       // Enough was queued to start; cleared by a short read
+    uint8_t speaker_hold_frames{0};   // Frames spent waiting for that
     bool mic_running{false};
 #ifdef USE_ESP_AUDIO_STACK_RING_REF
     // Audio-task-owned edge state. Ring reference data is meaningful only
@@ -766,6 +768,8 @@ class ESPAudioStack final : public Component {
   void process_aec_and_callbacks_(AudioTaskCtx &ctx);
   void process_tx_path_(AudioTaskCtx &ctx);
   void process_tx_clock_only_(AudioTaskCtx &ctx);
+  /// Whether queued speaker audio may be played now, or is still collecting.
+  bool speaker_may_start_(AudioTaskCtx &ctx);
 #ifdef USE_ESP_AUDIO_STACK_MONO_REF
   void save_tx_reference_(AudioTaskCtx &ctx, const int16_t *samples);
 #endif

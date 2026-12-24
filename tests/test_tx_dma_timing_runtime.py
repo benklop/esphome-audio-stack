@@ -24,6 +24,8 @@ def speaker_source():
     code = code.replace("struct AudioTaskCtx{", """struct AudioTaskCtx{
     bool speaker_running=true, speaker_paused=false, speaker_underrun=false;
     bool need_tx_audio=true, clock_only_tx=false, use_tdm_bus=true;
+    bool speaker_primed=false;
+    uint8_t speaker_hold_frames=0;
     int32_t hot_output_volume_q31=INT32_MAX;
     size_t bus_frame_size=768, speaker_frame_bytes=1536, tdm_tx_frame_bytes=1536;
     size_t speaker_got=0, num_ch=1, i2s_bps=2;
@@ -33,6 +35,7 @@ def speaker_source():
     extra = r"""
   struct Ring {
     size_t bytes=0;
+    size_t available() const { return bytes; }
     size_t read(void *dst, size_t limit, unsigned) {
       const auto got = std::min(bytes, limit);
       memset(dst, 0x5a, got);
@@ -41,6 +44,7 @@ def speaker_source():
     }
   } ring;
   Ring *speaker_buffer_=&ring;
+  size_t speaker_buffer_size_=0;  // no start-up hold; see test_speaker_start_runtime.py
   size_t get_speaker_buffer_available() const { return ring.bytes; }
   bool saw_pending_on_handoff=false;
   void notify_speaker_writers_() {
@@ -48,6 +52,7 @@ def speaker_source():
     saw_pending_on_handoff = true;
   }
   bool format_tx_frame_(AudioTaskCtx &, void **, size_t *);
+  bool speaker_may_start_(AudioTaskCtx &);
   void process_tx_path_(AudioTaskCtx &);
   void process_tx_clock_only_(AudioTaskCtx &);
   void run_tx_period(AudioTaskCtx &ctx) {
@@ -64,7 +69,7 @@ struct ESPAudioStackSpeaker {
 """
     code += method(speaker, "bool ESPAudioStackSpeaker::has_buffered_data() const")
     for signature in ("bool ESPAudioStack::format_tx_frame_(", "void ESPAudioStack::process_tx_clock_only_(",
-                      "void ESPAudioStack::process_tx_path_("):
+                      "bool ESPAudioStack::speaker_may_start_(", "void ESPAudioStack::process_tx_path_("):
         code += "\n" + method(pipeline, signature)
     return code
 

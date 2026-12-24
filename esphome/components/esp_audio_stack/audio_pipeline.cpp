@@ -746,6 +746,10 @@ void ESPAudioStack::audio_session_() {
     }
     t_previous_frame_start_us = frame_start_us;
 #endif
+    // A stop and start within one frame never reaches the clock-only path that
+    // ends the old sound, so the new one must collect its first frames again.
+    if (this->request_speaker_reset_.load(std::memory_order_acquire))
+      ctx.speaker_primed = false;
     // Service ring buffer operations requested by main thread
     this->service_speaker_reset_();
     this->apply_pending_hardware_volume_();
@@ -1831,6 +1835,8 @@ void ESPAudioStack::process_tx_clock_only_(AudioTaskCtx &ctx) {
   const size_t tx_bytes = ctx.use_tdm_bus ? ctx.tdm_tx_frame_bytes : ctx.bus_frame_size * ctx.num_ch * ctx.i2s_bps;
   ctx.speaker_got = 0;
   ctx.speaker_underrun = false;
+  ctx.speaker_primed = false;
+  ctx.speaker_hold_frames = 0;
 #ifdef USE_ESP_AUDIO_STACK_TDM_REF_DIAGNOSTIC
   ctx.current_speaker_dbfs = -120.0f;
 #endif
@@ -1849,6 +1855,30 @@ void ESPAudioStack::process_tx_clock_only_(AudioTaskCtx &ctx) {
 #endif
 }
 
+bool ESPAudioStack::speaker_may_start_(AudioTaskCtx &ctx) {
+  // Producers deliver in pieces smaller than one frame (ESPHome's mixer: up to
+  // 50 ms). Playing the first piece at once pads the frame with silence and
+  // chops the start of the sound, so collect two frames first. Sounds shorter
+  // than that start after SPEAKER_MAX_HOLD_FRAMES.
+  constexpr uint8_t SPEAKER_MAX_HOLD_FRAMES = 3;
+  if (ctx.speaker_primed) {
+    return true;
+  }
+  const size_t queued = this->speaker_buffer_->available();
+  if (queued == 0) {
+    ctx.speaker_hold_frames = 0;
+    return false;
+  }
+  if (queued < std::min(ctx.speaker_frame_bytes * 2, this->speaker_buffer_size_ / 2) &&
+      ctx.speaker_hold_frames < SPEAKER_MAX_HOLD_FRAMES) {
+    ctx.speaker_hold_frames++;
+    return false;
+  }
+  ctx.speaker_hold_frames = 0;
+  ctx.speaker_primed = true;
+  return true;
+}
+
 void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
   if (!this->tx_handle_)
     return;
@@ -1862,8 +1892,12 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
   };
   if (ctx.speaker_running && !ctx.speaker_paused) {
     this->tx_owner_pending_.fetch_add(1, std::memory_order_release);
-    ctx.speaker_got = this->speaker_buffer_->read((void *) ctx.spk_buffer, ctx.speaker_frame_bytes, 0);
+    ctx.speaker_got = this->speaker_may_start_(ctx)
+                          ? this->speaker_buffer_->read((void *) ctx.spk_buffer, ctx.speaker_frame_bytes, 0)
+                          : 0;
     size_t got = ctx.speaker_got;
+    if (got < ctx.speaker_frame_bytes)
+      ctx.speaker_primed = false;
     // Partial frames are padded with silence, matching the transmitted PCM.
     ctx.speaker_underrun = got < ctx.speaker_frame_bytes;
 
