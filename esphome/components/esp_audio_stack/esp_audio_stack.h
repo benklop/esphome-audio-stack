@@ -8,6 +8,9 @@
 #include "esphome/core/defines.h"
 #include "audio_slot_layout.h"
 #include "speaker_write_gate.h"
+#ifdef USE_ESP_AUDIO_STACK_SPEAKER_EQ
+#include "speaker_eq.h"
+#endif
 
 #ifdef USE_ESP32
 
@@ -19,9 +22,6 @@
 #include "audio_core_scoped_lock.h"
 #ifdef USE_ESP_AUDIO_STACK_ADAPTIVE_VOLUME
 #include "adaptive_volume.h"
-#ifdef USE_ESP_AUDIO_STACK_SPEAKER_EQ
-#include "speaker_eq.h"
-#endif
 #endif
 #include "audio_core_task_utils.h"
 
