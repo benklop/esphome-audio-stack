@@ -511,6 +511,9 @@ void ESPAudioStack::dump_config() {
   }
   ESP_LOGCONFIG(TAG, "  Speaker Buffer: %u bytes (%u ms)", (unsigned) this->speaker_buffer_size_,
                 (unsigned) this->speaker_buffer_duration_ms_);
+#ifdef USE_ESP_AUDIO_STACK_SPEAKER_EQ
+  ESP_LOGCONFIG(TAG, "  Speaker EQ: %u filters", (unsigned) this->speaker_eq_.size());
+#endif
   if (this->use_stereo_aec_ref_) {
     ESP_LOGCONFIG(TAG, "  Stereo AEC Reference: %s channel", this->ref_channel_right_ ? "RIGHT" : "LEFT");
   }

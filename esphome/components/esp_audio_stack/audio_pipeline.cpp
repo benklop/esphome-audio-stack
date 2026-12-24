@@ -1896,6 +1896,9 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
     ctx.speaker_generation = generation;
     ctx.speaker_primed = false;
     ctx.speaker_hold_frames = 0;
+#ifdef USE_ESP_AUDIO_STACK_SPEAKER_EQ
+    this->speaker_eq_.reset();
+#endif
   }
   if (ctx.speaker_running && !ctx.speaker_paused) {
     this->tx_owner_pending_.fetch_add(1, std::memory_order_release);
@@ -1922,6 +1925,15 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
       if (got < ctx.speaker_frame_bytes) {
         memset(((uint8_t *) ctx.spk_buffer) + got, 0, ctx.speaker_frame_bytes - got);
       }
+#ifdef USE_ESP_AUDIO_STACK_SPEAKER_EQ
+      // Before the echo reference is taken, so that it matches what is played.
+      if (this->speaker_eq_enabled_.load(std::memory_order_relaxed)) {
+        this->speaker_eq_.process(ctx.spk_buffer, ctx.speaker_frame_bytes / sizeof(int16_t),
+                                  ctx.hot_output_volume_q31);
+      } else {
+        this->speaker_eq_.reset();
+      }
+#endif
 #ifdef USE_ESP_AUDIO_STACK_TDM_REF_DIAGNOSTIC
       ctx.current_speaker_dbfs = compute_rms_dbfs_i16(ctx.spk_buffer, ctx.bus_frame_size, 1);
 #endif
@@ -1929,6 +1941,9 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
       // The clock still needs silence. Waiting for its DMA slot with the read
       // pending can make every main-loop poll see a busy speaker after EOF.
       release_read();
+#ifdef USE_ESP_AUDIO_STACK_SPEAKER_EQ
+      this->speaker_eq_.reset();
+#endif
       memset(ctx.spk_buffer, 0, ctx.speaker_frame_bytes);
 #ifdef USE_ESP_AUDIO_STACK_TDM_REF_DIAGNOSTIC
       ctx.current_speaker_dbfs = -120.0f;

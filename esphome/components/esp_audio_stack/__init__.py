@@ -68,6 +68,11 @@ CONF_USE_STEREO_AEC_REFERENCE = "use_stereo_aec_reference"
 CONF_REFERENCE_CHANNEL = "reference_channel"
 CONF_SLOT_BIT_WIDTH = "slot_bit_width"
 CONF_CORRECT_DC_OFFSET = "correct_dc_offset"
+CONF_SPEAKER_EQ = "speaker_eq"
+CONF_FILTER_TYPE = "type"
+CONF_FILTER_FREQUENCY = "frequency"
+CONF_FILTER_Q = "q"
+CONF_FILTER_GAIN = "gain"
 CONF_MIC_CHANNEL = "mic_channel"
 CONF_RX_SLOT_MODE = "rx_slot_mode"
 CONF_RX_MIC_SLOTS = "rx_mic_slots"
@@ -217,6 +222,43 @@ CODEC_INPUT_SCHEMA = cv.typed_schema(
 )
 
 
+def _validate_eq_filter(config):
+    if config[CONF_FILTER_TYPE] in ("high_pass", "low_pass"):
+        if config[CONF_FILTER_GAIN] != 0:
+            raise cv.Invalid("high_pass and low_pass filters take no gain")
+    elif config[CONF_FILTER_GAIN] == 0:
+        raise cv.Invalid("this filter type needs a gain other than 0 dB")
+    return config
+
+
+SPEAKER_EQ_FILTER_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.Required(CONF_FILTER_TYPE): cv.one_of(
+                "high_pass", "low_pass", "low_shelf", "high_shelf", "peak", lower=True
+            ),
+            cv.Required(CONF_FILTER_FREQUENCY): cv.All(
+                cv.frequency, cv.float_range(min=20, max=20000)
+            ),
+            cv.Optional(CONF_FILTER_Q, default=0.7): cv.float_range(min=0.1, max=20),
+            cv.Optional(CONF_FILTER_GAIN, default=0.0): cv.All(
+                cv.decibel, cv.float_range(min=-15, max=15)
+            ),
+        }
+    ),
+    _validate_eq_filter,
+)
+
+
+def _validate_speaker_eq(config):
+    for item in config.get(CONF_SPEAKER_EQ, []):
+        if item[CONF_FILTER_FREQUENCY] >= config[CONF_SAMPLE_RATE] * 0.45:
+            raise cv.Invalid(
+                "speaker_eq frequencies must stay below 45% of sample_rate"
+            )
+    return config
+
+
 def _validate_codec_reset_pin(config):
     if not config[CONF_MODE][CONF_OUTPUT]:
         raise cv.Invalid("Codec reset_pin requires output mode", [CONF_MODE])
@@ -356,6 +398,8 @@ def _validate_tdm_config(config):
                 f"tdm_total_slots ({total_slots}) must be > {max_slot} "
                 f"(highest slot index)"
             )
+    elif CONF_SPEAKER_EQ in config and config.get(CONF_SPEAKER_CHANNELS, 1) != 1:
+        raise cv.Invalid("speaker_eq supports mono playback only")
     elif config.get(CONF_SPEAKER_CHANNELS, 1) > config.get(CONF_NUM_CHANNELS, 1):
         raise cv.Invalid(
             "speaker_channels: 2 requires num_channels: 2 on the physical TX bus"
@@ -465,6 +509,9 @@ CONFIG_SCHEMA = cv.All(
                 cv.one_of(16, 24, 32, int=True),
             ),
             cv.Optional(CONF_CORRECT_DC_OFFSET, default=False): cv.boolean,
+            cv.Optional(CONF_SPEAKER_EQ): cv.All(
+                cv.ensure_list(SPEAKER_EQ_FILTER_SCHEMA), cv.Length(min=1, max=8)
+            ),
             cv.Optional(CONF_NUM_CHANNELS, default=1): cv.one_of(1, 2, int=True),
             cv.Optional(CONF_SPEAKER_CHANNELS, default=1): cv.one_of(1, 2, int=True),
             cv.Optional(CONF_MIC_CHANNEL, default="left"): cv.one_of(
@@ -625,6 +672,7 @@ CONFIG_SCHEMA = cv.All(
     _validate_rx_mic_slots,
     _validate_pcm_format,
     _validate_dual_bus_config,
+    _validate_speaker_eq,
 )
 
 
@@ -855,6 +903,24 @@ async def to_code(config):
         ),
     )
     cg.add(var.set_i2s_mode_secondary(config[CONF_I2S_MODE] == "secondary"))
+    if CONF_SPEAKER_EQ in config:
+        from . import speaker_eq
+
+        cg.add_define("USE_ESP_AUDIO_STACK_SPEAKER_EQ")
+        rate = config[CONF_SAMPLE_RATE]
+        filters = [
+            speaker_eq.biquad(
+                f[CONF_FILTER_TYPE],
+                f[CONF_FILTER_FREQUENCY],
+                f[CONF_FILTER_Q],
+                f[CONF_FILTER_GAIN],
+                rate,
+            )
+            for f in config[CONF_SPEAKER_EQ]
+        ]
+        for coefficients in filters:
+            cg.add(var.add_speaker_eq_filter(*coefficients))
+        cg.add(var.set_speaker_eq_peak_gain(speaker_eq.peak_gain(filters, rate)))
 
     if CONF_RX_BUS in config:
         rx_bus = config[CONF_RX_BUS]

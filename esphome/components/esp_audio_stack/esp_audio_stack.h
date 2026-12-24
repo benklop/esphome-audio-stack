@@ -19,6 +19,9 @@
 #include "audio_core_scoped_lock.h"
 #ifdef USE_ESP_AUDIO_STACK_ADAPTIVE_VOLUME
 #include "adaptive_volume.h"
+#ifdef USE_ESP_AUDIO_STACK_SPEAKER_EQ
+#include "speaker_eq.h"
+#endif
 #endif
 #include "audio_core_task_utils.h"
 
@@ -245,6 +248,14 @@ class ESPAudioStack final : public Component {
   void set_bits_per_sample(uint8_t bps) { this->bits_per_sample_ = bps; }
   uint8_t get_bits_per_sample() const { return this->bits_per_sample_; }
   void set_correct_dc_offset(bool enabled) { this->correct_dc_offset_ = enabled; }
+#ifdef USE_ESP_AUDIO_STACK_SPEAKER_EQ
+  void add_speaker_eq_filter(float b0, float b1, float b2, float a1, float a2) {
+    this->speaker_eq_.add(b0, b1, b2, a1, a2);
+  }
+  void set_speaker_eq_peak_gain(float gain) { this->speaker_eq_.set_peak_gain(gain); }
+  /// May be called from any task; takes effect with the next audio frame.
+  void set_speaker_eq_enabled(bool enabled) { this->speaker_eq_enabled_.store(enabled, std::memory_order_relaxed); }
+#endif
   void set_num_channels(uint8_t ch) { this->num_channels_ = ch; }
   uint8_t get_num_channels() const { return this->num_channels_; }
   void set_speaker_channels(uint8_t ch) { this->speaker_channels_ = ch; }
@@ -1126,6 +1137,10 @@ class ESPAudioStack final : public Component {
 #endif
   std::atomic<float> master_volume_public_{1.0f};          // public/debug master value
   std::atomic<int32_t> hot_output_volume_q31_{INT32_MAX};  // combined hot-path fixed-point output volume
+#ifdef USE_ESP_AUDIO_STACK_SPEAKER_EQ
+  SpeakerEq speaker_eq_;  // audio task only after setup
+  std::atomic<bool> speaker_eq_enabled_{true};
+#endif
   std::atomic<int32_t> output_volume_q31_{INT32_MAX};      // media_player/speaker abstraction volume
   std::atomic<int32_t> master_volume_q31_{INT32_MAX};      // board master volume
   std::atomic<float> master_volume_linear_{1.0f};          // unclipped user value for hardware codec volume APIs
