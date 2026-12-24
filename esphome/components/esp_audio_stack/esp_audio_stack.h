@@ -1,5 +1,6 @@
 #pragma once
 
+#include "echo_probe.h"
 #include "esphome/core/defines.h"
 
 #ifdef USE_ESP32
@@ -867,6 +868,9 @@ class ESPAudioStack final : public Component {
   StackType_t *audio_task_stack_{nullptr};  // Owned when audio_task_stack_in_psram_ is true
   StaticTask_t audio_task_tcb_{};           // Static TCB for the permanent audio task
   uint16_t telemetry_log_interval_frames_{128};
+#ifdef USE_ESP_AUDIO_STACK_TELEMETRY
+  EchoProbe echo_probe_;
+#endif
 
   // Error propagation: set by audio_task_ on persistent I2S failures
   std::atomic<bool> has_i2s_error_{false};

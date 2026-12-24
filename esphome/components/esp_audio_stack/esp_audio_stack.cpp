@@ -352,6 +352,11 @@ void ESPAudioStack::setup() {
     return;
   }
 
+#if defined(USE_ESP_AUDIO_STACK_TELEMETRY) && ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+  this->echo_probe_.set_history(static_cast<int16_t *>(
+      heap_caps_calloc(2 * EchoProbe::HISTORY, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+#endif
+
   // Compute rate-conversion ratio. The Espressif audio-effects wrappers are also
   // used at ratio 1 for 32-bit -> 16-bit conversion, so initialise them
   // unconditionally.
@@ -476,6 +481,13 @@ void ESPAudioStack::request_audio_preallocation_() {
 
 void ESPAudioStack::loop() {
   this->sync_processor_background_consumer_();
+#if defined(USE_ESP_AUDIO_STACK_TELEMETRY) && ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+  int32_t echo_lag = 0;
+  float echo_match = 0.0f;
+  if (this->echo_probe_.search_lag(40, &echo_lag, &echo_match)) {
+    ESP_LOGD(TAG, "Echo lag behind reference: %d samples, match %.2f", (int) echo_lag, echo_match);
+  }
+#endif
 
   if (!this->audio_stack_running_.load(std::memory_order_relaxed) &&
       this->audio_task_idle_.load(std::memory_order_relaxed)) {

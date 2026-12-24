@@ -921,6 +921,13 @@ void ESPAudioStack::audio_session_() {
                    (unsigned) telem.feed_us_max, (unsigned) telem.fetch_us_last, (unsigned) telem.fetch_us_max,
                    (unsigned) audio_stack_high_water);
           prev_processor_telem = telem;
+          const EchoProbe &echo = this->echo_probe_;
+          ESP_LOGD(TAG,
+                   "Echo: play mic=%.1f ref=%.1f out=%.1f dBFS (%u samples), quiet mic=%.1f out=%.1f dBFS, "
+                   "mic_peak=%d",
+                   echo.mic_play.dbfs(), echo.ref_play.dbfs(), echo.out_play.dbfs(), (unsigned) echo.ref_play.samples,
+                   echo.mic_quiet.dbfs(), echo.out_quiet.dbfs(), (int) echo.mic_peak);
+          this->echo_probe_.reset_interval();
         }
 #endif
         t_frame_count = 0;
@@ -1319,6 +1326,12 @@ void ESPAudioStack::update_tdm_slot_levels_(const AudioTaskCtx &ctx) {
 #ifdef USE_AUDIO_PROCESSOR
 void ESPAudioStack::run_processor_(AudioTaskCtx &ctx) {
   this->processor_->process(ctx.processor_input, ctx.spk_ref_buffer, ctx.aec_output, ctx.processor_mic_channels);
+#if defined(USE_ESP_AUDIO_STACK_TELEMETRY) && ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+  if (ctx.processor_input != nullptr && ctx.spk_ref_buffer != nullptr) {
+    this->echo_probe_.add_frame(ctx.processor_input, ctx.processor_mic_channels, ctx.spk_ref_buffer,
+                                ctx.input_frame_size, ctx.aec_output, ctx.output_frame_size);
+  }
+#endif
   ctx.output_buffer = ctx.aec_output;
   ctx.current_output_frame_size = ctx.output_frame_size;
   ctx.current_output_frame_bytes = ctx.output_frame_bytes;
@@ -1728,6 +1741,9 @@ void ESPAudioStack::process_tx_clock_only_(AudioTaskCtx &ctx) {
   const size_t tx_bytes = ctx.use_tdm_bus ? ctx.tdm_tx_frame_bytes : ctx.bus_frame_size * ctx.num_ch * ctx.i2s_bps;
   ctx.speaker_got = 0;
   ctx.speaker_underrun = false;
+#ifdef USE_ESP_AUDIO_STACK_PREVIOUS_FRAME_REF
+  this->direct_aec_ref_valid_ = false;
+#endif
 #ifdef USE_ESP_AUDIO_STACK_TDM_REF_DIAGNOSTIC
   ctx.current_speaker_dbfs = -120.0f;
 #endif
@@ -1747,10 +1763,7 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
     size_t got = ctx.speaker_got;
     this->speaker_frames_unreported_ +=
         static_cast<uint32_t>(got / (sizeof(int16_t) * static_cast<size_t>(ctx.speaker_channels)));
-    // Treat partial frames as underrun too (the frame is padded with zero below
-    // and must not be used as AEC reference, otherwise the AEC adaptive filter
-    // sees a half-real / half-silent signal and fails to correlate with the
-    // mic).
+    // Partial frames count as underrun too; they are zero-padded below.
     ctx.speaker_underrun = got < ctx.speaker_frame_bytes;
 
     if (got > 0) {
@@ -1789,19 +1802,16 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
   // Save post-volume TX data as AEC reference (skip if processor is off).
   // The reference is converted to the processor rate HERE, on the TX side, so
   // downstream storage and consumer reads happen at the smaller output size.
-  // Two safety properties of this gating:
-  //   1) Decimation only runs on a complete frame (speaker_got ==
-  //   speaker_frame_bytes),
-  //      otherwise the converter state would absorb zero-padding and pollute
-  //      the next valid frame's reference for ~32 samples.
-  //   2) Skipping the save on a short read keeps the last good reference, same
-  //      as the prior implementation.
+  // A short read is played as real audio followed by the zero padding written
+  // above, so that exact frame is the reference: leaving it out hands the
+  // echo canceller an echo it was never told about. An empty read played only
+  // silence and is represented by the reader's zero-fill.
 #ifdef USE_AUDIO_PROCESSOR
 #ifdef USE_ESP_AUDIO_STACK_MONO_REF
-  const bool full_frame = ctx.speaker_running && !ctx.speaker_paused && ctx.speaker_got == ctx.speaker_frame_bytes;
+  const bool played_audio = ctx.speaker_running && !ctx.speaker_paused && ctx.speaker_got > 0;
   const int16_t *ref_source = ctx.spk_buffer;
 #ifdef USE_ESP_AUDIO_STACK_STEREO_TX
-  if (full_frame && !ctx.use_tdm_bus && ctx.speaker_channels > 1) {
+  if (played_audio && !ctx.use_tdm_bus && ctx.speaker_channels > 1) {
     if (ctx.tx_ref_mono_buffer == nullptr || this->tx_ref_ch_cvt_handle_ == nullptr) {
       ESP_LOGE(TAG, "missing stereo TX mono reference converter");
       this->has_i2s_error_.store(true, std::memory_order_relaxed);
@@ -1822,7 +1832,7 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
 #endif
 #ifdef USE_ESP_AUDIO_STACK_RING_REF
   if (this->aec_ref_ring_buffer_ && ctx.processor_enabled && ctx.mic_running) {
-    if (full_frame && this->direct_aec_ref_ != nullptr) {
+    if (played_audio && this->direct_aec_ref_ != nullptr) {
       // Decimate TX -> processor rate into direct_aec_ref_ scratch, then push
       // the converted frame into the ring. direct_aec_ref_ is sized for
       // input_frame_bytes by allocate_audio_buffers_() (the converter writes
@@ -1844,9 +1854,10 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
 #ifdef USE_ESP_AUDIO_STACK_PREVIOUS_FRAME_REF
   if (this->direct_aec_ref_ != nullptr && ctx.processor_enabled) {
     // Previous frame mode: convert TX once and keep the result for the next
-    // AEC iteration. Only on a full frame, otherwise we keep the last good
-    // direct_aec_ref_ to avoid feeding a zero-padded reference.
-    if (full_frame) {
+    // AEC iteration. A frame of pure silence must not leave the last audio
+    // frame behind as its reference.
+    this->direct_aec_ref_valid_ = false;
+    if (played_audio) {
       if (!this->play_ref_rate_converter_.process(ref_source, this->direct_aec_ref_, ctx.bus_frame_size)) {
         ESP_LOGE(TAG, "TX AEC reference rate conversion failed; stopping audio session");
         this->has_i2s_error_.store(true, std::memory_order_relaxed);
