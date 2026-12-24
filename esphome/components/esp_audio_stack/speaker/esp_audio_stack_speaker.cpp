@@ -216,6 +216,16 @@ void ESPAudioStackSpeaker::loop() {
       break;
 
     case speaker::STATE_RUNNING:
+      // The audio session died under us, so buffered audio would never drain.
+      // Stay RUNNING and restart the session, at most once a second.
+      if (!this->parent_->is_running() && this->parent_->has_i2s_error()) {
+        if (millis() - this->last_recovery_ms_ >= RECOVERY_INTERVAL_MS) {
+          ESP_LOGW(TAG, "Audio stack stopped during playback; restarting it");
+          this->last_recovery_ms_ = millis();
+          this->parent_->start_speaker();
+        }
+        break;
+      }
       // Non-blocking finish: drain buffer then stop
       if (this->finishing_ && !this->has_buffered_data()) {
         this->finishing_ = false;

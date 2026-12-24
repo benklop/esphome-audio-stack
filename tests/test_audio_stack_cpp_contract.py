@@ -282,16 +282,18 @@ def test_idle_dma_alloc_keeps_i2s_across_idle_stop() -> None:
     assert "bool idle_dma_alloc_{false}" in header
     assert 'CONF_IDLE_DMA_ALLOC = "idle_dma_alloc"' in init
     assert "cv.Optional(CONF_IDLE_DMA_ALLOC, default=False): cv.boolean" in init
-    # stop() must only queue the deferred delete when the opt-out is off.
-    assert "if (this->idle_dma_alloc_)" in stop
-    assert stop.index("if (this->idle_dma_alloc_)") < stop.index("teardown_pending_.store(true")
-    assert "Stopping audio stack (keeping I2S allocated)" in stop
-    # start() must re-arm TX completion tracking when resuming kept channels,
-    # otherwise speaker output callbacks never fire again.
-    assert "prime_tx_completion_records_(false)" in start
-    assert start.index("prime_tx_completion_records_(false)") < start.index(
-        "tx_completion_tracking_active_.store(true"
-    )
+    # Idle stop disables the channels but keeps them; start() then takes the
+    # normal preload-and-enable path, which rebuilds TX completion tracking.
+    release = cpp[
+        cpp.index("void ESPAudioStack::release_i2s_after_stop_()") : cpp.index("void ESPAudioStack::deinit_i2s_()")
+    ]
+    assert "this->idle_dma_alloc_ && !this->has_i2s_error_" in release
+    assert release.index("close_audio_io_()") < release.index("this->deinit_i2s_()")
+    assert "teardown_pending_.store(true" in stop
+    assert "prime_tx_completion_records_" not in start
+    # Frames whose completion records are discarded must still be reported.
+    pipeline = (AUDIO_STACK / "audio_pipeline.cpp").read_text(encoding="utf-8")
+    assert "this->report_lost_speaker_frames_();" in pipeline
 
 
 def test_i2s_error_state_is_retried_not_latched() -> None:

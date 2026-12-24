@@ -52,6 +52,8 @@ class ESPAudioStackSpeaker final : public speaker::Speaker, public Component, pu
   // → speaker never enters STATE_STOPPING → is_playing stays true forever).
   std::atomic<bool> listener_registered_{false};
   bool i2s_error_latched_{false};
+  static constexpr uint32_t RECOVERY_INTERVAL_MS = 1000;
+  uint32_t last_recovery_ms_{0};
 };
 
 }  // namespace esphome::esp_audio_stack

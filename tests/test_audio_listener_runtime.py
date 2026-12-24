@@ -38,7 +38,7 @@ namespace microphone {enum {STATE_STOPPED,STATE_STARTING,STATE_RUNNING,STATE_STO
 namespace speaker {enum {STATE_STOPPED,STATE_STARTING,STATE_RUNNING,STATE_STOPPING};}
 struct Parent {
  bool ready=false,fail=false;unsigned starts=0,stops=0;
- bool has_i2s_error(){return false;}
+ bool has_i2s_error(){return fail;}
  bool register_mic_consumer(void*){assert(ready);++starts;return true;}
  void unregister_mic_consumer(void*){++stops;}
  bool is_running(){return ready && !fail;}
@@ -62,6 +62,7 @@ struct ESPAudioStackMicrophone:Base {
 struct ESPAudioStackSpeaker:Base {
  std::atomic<bool> listener_registered_{false};
  bool finishing_=false,pause_state_=false,buffered=false;
+ static constexpr uint32_t RECOVERY_INTERVAL_MS=1000;uint32_t last_recovery_ms_=0;
  uint32_t last_write_ms_=0;std::optional<uint32_t> timeout_{500};
  bool has_buffered_data(){return buffered;}
  void set_pause_state(bool value){pause_state_=value;}
@@ -104,6 +105,16 @@ int main(){
  spk.start();spk.stop();spk.loop();assert(spk.backing.starts==1);
  spk.start();spk.loop();spk.finishing_=true;spk.buffered=true;spk.loop();assert(spk.listener_registered_);
  spk.buffered=false;spk.loop();spk.loop();assert(!spk.listener_registered_ && spk.backing.stops==2);
+ // A session that dies mid-playback is restarted, not left playing forever.
+ ESPAudioStackSpeaker dead;dead.backing.ready=true;dead.buffered=true;now_ms+=5000;
+ dead.start();dead.loop();assert(dead.backing.starts==1 && dead.state_==speaker::STATE_RUNNING);
+ dead.backing.fail=true;for(unsigned i=0;i<50;++i)dead.loop();
+ assert(dead.backing.starts==2 && dead.state_==speaker::STATE_RUNNING);
+ now_ms+=1000;dead.loop();assert(dead.backing.starts==3 && dead.state_==speaker::STATE_RUNNING);
+ dead.backing.fail=false;now_ms+=1000;dead.loop();dead.loop();
+ assert(dead.backing.starts==3 && dead.state_==speaker::STATE_RUNNING);
+ dead.backing.fail=true;dead.stop();dead.loop();
+ assert(dead.state_==speaker::STATE_STOPPED && dead.backing.stops==1);
 }
 '''
     cpp = tmp_path / "listeners.cpp"

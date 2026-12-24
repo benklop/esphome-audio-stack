@@ -940,7 +940,10 @@ void ESPAudioStack::audio_session_() {
   // Buffers live on as component-owned preallocations; nothing to free here.
   // Returning from audio_session_ hands control back to the outer wrapper,
   // which either parks the task (stop) or re-enters with fresh ctx
-  // (frame_spec change).
+  // (frame_spec change). Only a stop discards the completion records.
+  if (!this->audio_stack_running_.load(std::memory_order_relaxed)) {
+    this->report_lost_speaker_frames_();
+  }
   ESP_LOGD(TAG, "Audio session ended");
 }
 
@@ -1742,6 +1745,8 @@ void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
   if (ctx.speaker_running && !ctx.speaker_paused) {
     ctx.speaker_got = this->speaker_buffer_->read((void *) ctx.spk_buffer, ctx.speaker_frame_bytes, 0);
     size_t got = ctx.speaker_got;
+    this->speaker_frames_unreported_ +=
+        static_cast<uint32_t>(got / (sizeof(int16_t) * static_cast<size_t>(ctx.speaker_channels)));
     // Treat partial frames as underrun too (the frame is padded with zero below
     // and must not be used as AEC reference, otherwise the AEC adaptive filter
     // sees a half-real / half-silent signal and fails to correlate with the

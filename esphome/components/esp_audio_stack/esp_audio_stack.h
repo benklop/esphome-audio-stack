@@ -460,6 +460,8 @@ class ESPAudioStack final : public Component {
   bool enable_i2s_channels_();
   void close_audio_io_();
   void deinit_i2s_();
+  void release_i2s_after_stop_();
+  void report_lost_speaker_frames_();
 #ifdef USE_ESP_AUDIO_STACK_HARDWARE_CODEC
   bool setup_codec_backend_(i2s_clock_src_t clk_src);
   CodecDevBackend::SampleConfig make_tx_sample_config_() const;
@@ -749,6 +751,7 @@ class ESPAudioStack final : public Component {
 
   // Cross-thread buffer operation request (main thread -> audio task, avoids concurrent ring buffer access)
   std::atomic<bool> request_speaker_reset_{false};
+  uint32_t speaker_frames_unreported_{0};  // audio task only: read from the ring, not yet reported as played
   std::atomic<bool> prealloc_requested_{false};
   std::atomic<bool> prealloc_attempted_{false};
 
@@ -854,7 +857,7 @@ class ESPAudioStack final : public Component {
   uint32_t dma_desc_num_{6};
   uint32_t dma_frame_num_{0};
   bool dma_frame_num_configured_{false};
-  bool idle_dma_alloc_{false};  // true: park the audio task but keep I2S/DMA allocated on idle stop
+  bool idle_dma_alloc_{false};  // true: disable I2S on idle stop but keep its DMA allocated
   bool buffers_in_psram_{false};           // Non-DMA buffers in PSRAM (saves ~15KB internal RAM)
   bool audio_task_stack_in_psram_{false};  // Audio task stack in PSRAM (saves ~8KB internal RAM)
 #ifdef USE_ESP_AUDIO_STACK_RING_REF
