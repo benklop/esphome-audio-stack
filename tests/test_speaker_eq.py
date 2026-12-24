@@ -84,6 +84,13 @@ def test_filter_code_matches_the_design(tmp_path):
     assert out["wrapped"] == "0" and out["left"] == "0"
 
 
+@pytest.mark.parametrize("frequency", [20, 330, 1000, 10000, 20000])
+@pytest.mark.parametrize("q", [0.1, 1, 20])
+def test_peak_gain_finds_narrow_peaks(frequency, q):
+    f = [speaker_eq.biquad("peak", frequency, q, 15, RATE)]
+    assert db(speaker_eq.peak_gain(f, RATE)) == pytest.approx(15, abs=0.05)
+
+
 def test_reference_is_taken_after_the_eq():
     code = (STACK / "audio_pipeline.cpp").read_text()
     tx = code[code.index("void ESPAudioStack::process_tx_path_(") :]

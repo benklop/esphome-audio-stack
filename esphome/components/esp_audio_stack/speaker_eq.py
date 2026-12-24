@@ -48,4 +48,10 @@ def peak_gain(filters, rate):
     """Highest gain of the chain between 10 Hz and half the sample rate."""
     steps = 600
     top = rate / 2 * 0.999
-    return max(response(filters, 10 * (top / 10) ** (i / steps), rate) for i in range(steps + 1))
+    points = [10 * (top / 10) ** (i / steps) for i in range(steps + 1)]
+    for _, _, _, a1, a2 in filters:
+        # A narrow filter peaks between two points; look around its pole too.
+        pole = (-a1 + cmath.sqrt(a1 * a1 - 4 * a2)) / 2
+        centre = abs(cmath.phase(pole)) * rate / (2 * math.pi)
+        points += [centre * (1 + i / 2000) for i in range(-60, 61)]
+    return max(response(filters, f, rate) for f in points if 0 < f < rate / 2)
