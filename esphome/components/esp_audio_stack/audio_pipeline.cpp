@@ -901,6 +901,13 @@ void ESPAudioStack::audio_session_() {
                    (unsigned) telem.feed_us_max, (unsigned) telem.fetch_us_last, (unsigned) telem.fetch_us_max,
                    (unsigned) audio_stack_high_water);
           prev_processor_telem = telem;
+          const EchoProbe &echo = this->echo_probe_;
+          ESP_LOGD(TAG,
+                   "Echo: play mic=%.1f ref=%.1f out=%.1f dBFS (%u samples), quiet mic=%.1f out=%.1f dBFS, "
+                   "mic_peak=%d",
+                   echo.mic_play.dbfs(), echo.ref_play.dbfs(), echo.out_play.dbfs(), (unsigned) echo.ref_play.samples,
+                   echo.mic_quiet.dbfs(), echo.out_quiet.dbfs(), (int) echo.mic_peak);
+          this->echo_probe_.reset_interval();
         }
 #endif
         t_frame_count = 0;
@@ -1439,6 +1446,13 @@ void ESPAudioStack::run_processor_(AudioTaskCtx &ctx) {
   } else {
     this->processor_->process(ctx.processor_input, ctx.spk_ref_buffer, ctx.aec_output, ctx.processor_mic_channels);
   }
+#if defined(USE_ESP_AUDIO_STACK_TELEMETRY) && ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+  const int16_t *probe_mic = ctx.processor_planar_input ? ctx.mic_buffer : ctx.processor_input;
+  if (probe_mic != nullptr && ctx.spk_ref_buffer != nullptr) {
+    this->echo_probe_.add_frame(probe_mic, ctx.processor_planar_input ? 1 : ctx.processor_mic_channels,
+                                ctx.spk_ref_buffer, ctx.input_frame_size, ctx.aec_output, ctx.output_frame_size);
+  }
+#endif
 
   ctx.output_buffer = ctx.aec_output;
   ctx.current_output_frame_size = ctx.output_frame_size;

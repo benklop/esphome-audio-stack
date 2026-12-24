@@ -8,6 +8,7 @@
 #include "esphome/core/defines.h"
 #include "audio_slot_layout.h"
 #include "speaker_write_gate.h"
+#include "echo_probe.h"
 
 #ifdef USE_ESP32
 
@@ -768,6 +769,7 @@ class ESPAudioStack final : public Component {
   void drain_rx_minimal_(AudioTaskCtx &ctx);
   void process_aec_and_callbacks_(AudioTaskCtx &ctx);
   void process_tx_path_(AudioTaskCtx &ctx);
+  EchoProbe echo_probe_;
   void process_tx_clock_only_(AudioTaskCtx &ctx);
   /// Whether queued speaker audio may be played now, or is still collecting.
   bool speaker_may_start_(AudioTaskCtx &ctx);

@@ -279,6 +279,10 @@ void ESPAudioStack::setup() {
   if (this->wake_filter_ != nullptr) this->wake_filter_->setup_calibration(*this->wake_filter_);
 #endif
   ESP_LOGCONFIG(TAG, "Setting up ESP Audio Stack (ESP-IDF I2S + esp_codec_dev backend)...");
+#if defined(USE_ESP_AUDIO_STACK_TELEMETRY) && ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+  this->echo_probe_.set_history(static_cast<int16_t *>(
+      heap_caps_calloc(2 * EchoProbe::HISTORY, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+#endif
 
   // Mutex for the mic consumer registry. Plain FreeRTOS mutex (used as lock,
   // not as a counting semaphore); replaces std::mutex to keep the public
@@ -426,6 +430,13 @@ void ESPAudioStack::request_audio_preallocation_() {
 void ESPAudioStack::loop() {
 #ifdef USE_ESP_AUDIO_STACK_WAKE_CALIBRATION
   if (this->wake_filter_ != nullptr && this->wake_filter_->is_calibrating()) this->wake_filter_->calibration_loop();
+#endif
+#if defined(USE_ESP_AUDIO_STACK_TELEMETRY) && ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
+  int32_t echo_lag = 0;
+  float echo_match = 0.0f;
+  if (this->echo_probe_.search_lag(40, &echo_lag, &echo_match)) {
+    ESP_LOGD(TAG, "Echo lag behind reference: %d samples, match %.2f", (int) echo_lag, echo_match);
+  }
 #endif
   this->sync_processor_background_consumer_();
   this->finish_audio_lifecycle_();
