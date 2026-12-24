@@ -559,6 +559,8 @@ class ESPAudioStack final : public Component {
     bool need_tx_audio{false};
     bool need_tx_clock{false};
     bool clock_only_tx{false};
+    bool speaker_primed{false};       // Enough was queued to start; cleared by a short read
+    uint8_t speaker_hold_frames{0};   // Frames spent waiting for that
 #ifdef USE_ESP_AUDIO_STACK_SLOT_LEVELS
     bool any_tdm_slot_level_sensor_enabled{false};
 #endif
@@ -605,6 +607,8 @@ class ESPAudioStack final : public Component {
   void process_aec_and_callbacks_(AudioTaskCtx &ctx);
   void process_tx_path_(AudioTaskCtx &ctx);
   void process_tx_clock_only_(AudioTaskCtx &ctx);
+  /// Whether queued speaker audio may be played now, or is still collecting.
+  bool speaker_may_start_(AudioTaskCtx &ctx);
   bool write_tx_frame_(AudioTaskCtx &ctx, void *tx_data, size_t tx_bytes);
   bool write_tx_dma_blocks_(AudioTaskCtx &ctx, void *tx_data, size_t tx_bytes, size_t real_speaker_bytes);
   bool can_dispatch_mic_frame_(const AudioTaskCtx &ctx) const;

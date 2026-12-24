@@ -26,7 +26,7 @@ PRELUDE = r"""
 #define USE_ESP_AUDIO_STACK_MONO_REF
 #define ESP_LOGE(...)
 namespace esp_audio_libs::gain{void apply(const uint8_t*,uint8_t*,int32_t,size_t,size_t){}}
-struct SpeakerRing{std::deque<size_t> reads;
+struct SpeakerRing{std::deque<size_t> reads;size_t available(){return 1000;}
  size_t read(void*d,size_t n,int){size_t got=reads.front();reads.pop_front();assert(got<=n);
   auto*p=static_cast<int16_t*>(d);for(size_t i=0;i<got/2;i++)p[i]=1000+i;return got;}};
 struct RefRing{std::deque<std::vector<int16_t>> frames;size_t n=0;
@@ -34,13 +34,13 @@ struct RefRing{std::deque<std::vector<int16_t>> frames;size_t n=0;
  void write(void*d,size_t b){n=b;auto*p=static_cast<int16_t*>(d);frames.emplace_back(p,p+b/2);}
  void read(void*d,size_t b,int){memcpy(d,frames.front().data(),b);frames.pop_front();}};
 struct Converter{bool process(const int16_t*in,int16_t*out,size_t n){memcpy(out,in,n*2);return true;}};
-struct AudioTaskCtx{bool speaker_running=true,speaker_paused=false,speaker_underrun=false,
+struct AudioTaskCtx{bool speaker_running=true,speaker_paused=false,speaker_underrun=false,speaker_primed=false,
  processor_enabled=true,mic_running=true,use_tdm_bus=false;
  size_t speaker_got=0,speaker_frame_bytes=16,bus_frame_size=8,input_frame_bytes=16;
  size_t num_ch=1,i2s_bps=2,tdm_tx_frame_bytes=16;
- int speaker_channels=1;int32_t hot_output_volume_q31=INT32_MAX;
+ uint8_t speaker_hold_frames=0;int speaker_channels=1;int32_t hot_output_volume_q31=INT32_MAX;
  int16_t spk[8]{},ref[8]{},clock[8]{};int16_t*spk_buffer=spk,*spk_ref_buffer=ref;void*tx_clock_buffer=clock;};
-struct ESPAudioStack{void*tx_handle_=this;uint32_t speaker_frames_unreported_=0;
+struct ESPAudioStack{void*tx_handle_=this;uint32_t speaker_frames_unreported_=0;size_t speaker_buffer_size_=64;
  std::unique_ptr<SpeakerRing> speaker_buffer_=std::make_unique<SpeakerRing>();
  std::unique_ptr<RefRing> aec_ref_ring_buffer_;
  int16_t direct[8]{};int16_t*direct_aec_ref_=direct;bool direct_aec_ref_valid_=false;
@@ -49,7 +49,7 @@ struct ESPAudioStack{void*tx_handle_=this;uint32_t speaker_frames_unreported_=0;
  bool format_tx_frame_(AudioTaskCtx&c,void**d,size_t*b){*d=c.spk_buffer;*b=c.speaker_frame_bytes;return true;}
  bool write_tx_dma_blocks_(AudioTaskCtx&,void*d,size_t b,size_t){
   auto*p=static_cast<int16_t*>(d);played.assign(p,p+b/2);return true;}
- void process_tx_path_(AudioTaskCtx&);void process_tx_clock_only_(AudioTaskCtx&);
+ bool speaker_may_start_(AudioTaskCtx&);void process_tx_path_(AudioTaskCtx&);void process_tx_clock_only_(AudioTaskCtx&);
  void fill_mono_aec_reference_(AudioTaskCtx&);};
 """
 
@@ -94,7 +94,7 @@ def run(tmp_path, program: str, *flags: str) -> None:
 @pytest.mark.parametrize("mode", ["RING_REF", "PREVIOUS_FRAME_REF"])
 def test_reference_matches_played_frames(tmp_path, mode):
     text = SOURCE.read_text()
-    names = ("process_tx_path_", "process_tx_clock_only_", "fill_mono_aec_reference_")
+    names = ("speaker_may_start_", "process_tx_path_", "process_tx_clock_only_", "fill_mono_aec_reference_")
     body = "\n".join(function(text, name) for name in names)
     run(tmp_path, PRELUDE + body + MAIN, f"-DUSE_ESP_AUDIO_STACK_{mode}")
 

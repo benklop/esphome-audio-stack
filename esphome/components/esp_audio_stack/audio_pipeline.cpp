@@ -687,6 +687,7 @@ void ESPAudioStack::audio_session_() {
 #if defined(USE_ESP_AUDIO_STACK_TELEMETRY) && ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   uint32_t t_frame_count = 0;
   uint32_t t_spk_underruns = 0;
+  uint32_t t_spk_partial = 0;
   int64_t t_previous_frame_start_us = 0;
   uint64_t t_frame_interval_sum_us = 0;
   uint32_t t_frame_interval_max_us = 0;
@@ -790,6 +791,11 @@ void ESPAudioStack::audio_session_() {
     }
     t_previous_frame_start_us = frame_start_us;
 #endif
+    // A stop and start within one frame never reaches the clock-only path that
+    // ends the old sound, so the new one must collect its first frames again.
+    if (this->request_speaker_reset_.load(std::memory_order_acquire)) {
+      ctx.speaker_primed = false;
+    }
     // Service ring buffer operations requested by main thread
     this->service_speaker_reset_();
     this->drain_tx_completion_events_();
@@ -882,16 +888,17 @@ void ESPAudioStack::audio_session_() {
       // t_frame_count and t_spk_underruns declared before the loop (reset on
       // task restart)
       t_spk_underruns += ctx.speaker_underrun ? 1 : 0;
+      t_spk_partial += (ctx.speaker_underrun && ctx.speaker_got > 0) ? 1 : 0;
       t_frame_count++;
       if (t_frame_count >= this->telemetry_log_interval_frames_) {
         const uint32_t frame_interval_avg_us =
             t_frame_interval_samples == 0 ? 0
                                           : static_cast<uint32_t>(t_frame_interval_sum_us / t_frame_interval_samples);
         ESP_LOGD(TAG,
-                 "Perf[%u frames]: frame_us avg/max=%u/%u spk_underrun=%u "
+                 "Perf[%u frames]: frame_us avg/max=%u/%u spk_underrun=%u spk_partial=%u "
                  "heap_int=%u heap_ps=%u",
                  (unsigned) t_frame_count, (unsigned) frame_interval_avg_us, (unsigned) t_frame_interval_max_us,
-                 (unsigned) t_spk_underruns, (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned) t_spk_underruns, (unsigned) t_spk_partial, (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 #ifdef USE_AUDIO_PROCESSOR
         if (this->processor_ != nullptr) {
@@ -932,6 +939,7 @@ void ESPAudioStack::audio_session_() {
 #endif
         t_frame_count = 0;
         t_spk_underruns = 0;
+        t_spk_partial = 0;
         t_frame_interval_sum_us = 0;
         t_frame_interval_max_us = 0;
         t_frame_interval_samples = 0;
@@ -1741,6 +1749,8 @@ void ESPAudioStack::process_tx_clock_only_(AudioTaskCtx &ctx) {
   const size_t tx_bytes = ctx.use_tdm_bus ? ctx.tdm_tx_frame_bytes : ctx.bus_frame_size * ctx.num_ch * ctx.i2s_bps;
   ctx.speaker_got = 0;
   ctx.speaker_underrun = false;
+  ctx.speaker_primed = false;
+  ctx.speaker_hold_frames = 0;
 #ifdef USE_ESP_AUDIO_STACK_PREVIOUS_FRAME_REF
   this->direct_aec_ref_valid_ = false;
 #endif
@@ -1754,13 +1764,42 @@ void ESPAudioStack::process_tx_clock_only_(AudioTaskCtx &ctx) {
   this->write_tx_dma_blocks_(ctx, ctx.tx_clock_buffer, tx_bytes, 0);
 }
 
+bool ESPAudioStack::speaker_may_start_(AudioTaskCtx &ctx) {
+  // Producers deliver in pieces smaller than one frame (ESPHome's mixer: up to
+  // 50 ms). Playing the first piece at once pads the frame with silence and
+  // chops the start of the sound, so collect two frames first. Sounds shorter
+  // than that start after SPEAKER_MAX_HOLD_FRAMES.
+  constexpr uint8_t SPEAKER_MAX_HOLD_FRAMES = 3;
+  if (ctx.speaker_primed) {
+    return true;
+  }
+  const size_t queued = this->speaker_buffer_->available();
+  if (queued == 0) {
+    ctx.speaker_hold_frames = 0;
+    return false;
+  }
+  if (queued < std::min(ctx.speaker_frame_bytes * 2, this->speaker_buffer_size_ / 2) &&
+      ctx.speaker_hold_frames < SPEAKER_MAX_HOLD_FRAMES) {
+    ctx.speaker_hold_frames++;
+    return false;
+  }
+  ctx.speaker_hold_frames = 0;
+  ctx.speaker_primed = true;
+  return true;
+}
+
 void ESPAudioStack::process_tx_path_(AudioTaskCtx &ctx) {
   if (!this->tx_handle_)
     return;
 
   if (ctx.speaker_running && !ctx.speaker_paused) {
-    ctx.speaker_got = this->speaker_buffer_->read((void *) ctx.spk_buffer, ctx.speaker_frame_bytes, 0);
+    ctx.speaker_got = this->speaker_may_start_(ctx)
+                          ? this->speaker_buffer_->read((void *) ctx.spk_buffer, ctx.speaker_frame_bytes, 0)
+                          : 0;
     size_t got = ctx.speaker_got;
+    if (got < ctx.speaker_frame_bytes) {
+      ctx.speaker_primed = false;
+    }
     this->speaker_frames_unreported_ +=
         static_cast<uint32_t>(got / (sizeof(int16_t) * static_cast<size_t>(ctx.speaker_channels)));
     // Partial frames count as underrun too; they are zero-padded below.
